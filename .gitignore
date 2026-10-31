@@ -1,0 +1,26 @@
+﻿# Environment
+.venv/
+.env
+__pycache__/
+*.pyc
+
+# Data and models (too large for Git)
+data/raw_videos/*
+data/frames/*
+data/evidence/*
+models/*
+*.pt
+*.onnx
+*.mp4
+*.avi
+
+# Keep the empty folders in the repo
+!data/raw_videos/.gitkeep
+!data/frames/.gitkeep
+!data/evidence/.gitkeep
+!models/.gitkeep
+
+# Editor / OS
+.vscode/
+.ipynb_checkpoints/
+Thumbs.db
