@@ -3,7 +3,6 @@ import { Link, useNavigate } from "react-router-dom";
 import AuthLayout, { Field, PasswordField, MailIcon, UserIcon, submitClass, alertClass } from "./authLayout";
 
 const API_URL = import.meta.env.VITE_API_URL ?? "http://localhost:8000/api";
-
 function strength(pw) {
   let score = 0;
   if (pw.length >= 8) score++;

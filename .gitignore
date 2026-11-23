@@ -24,3 +24,5 @@ models/*
 .vscode/
 .ipynb_checkpoints/
 Thumbs.db
+
+data/downloads/
