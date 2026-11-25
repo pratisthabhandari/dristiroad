@@ -4,6 +4,13 @@ import AuthLayout, { Field, PasswordField, MailIcon, submitClass, alertClass } f
 
 const API_URL = import.meta.env.VITE_API_URL ?? "http://localhost:8000/api";
 
+// where each role lands after logging in
+const HOME_BY_ROLE = {
+  superadmin: "/superadmin",
+  officer: "/officer",
+  uploader: "/uploader",
+};
+
 export default function Login() {
   const navigate = useNavigate();
   const [form, setForm] = useState({ email: "", password: "" });
@@ -23,7 +30,6 @@ export default function Login() {
 
     setLoading(true);
     try {
-      // TODO: match this endpoint and response shape to your backend
       const res = await fetch(`${API_URL}/auth/login`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -32,8 +38,9 @@ export default function Login() {
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.detail || data.message || "Invalid email or password.");
 
-      localStorage.setItem("token", data.token ?? data.access_token);
-      navigate("/dashboard");
+      localStorage.setItem("token", data.access_token);
+      localStorage.setItem("user", JSON.stringify(data.user));
+      navigate(HOME_BY_ROLE[data.user.role] ?? "/");
     } catch (err) {
       setError(err.message || "Could not reach the server. Please try again.");
     } finally {
