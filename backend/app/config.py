@@ -11,6 +11,7 @@ class Settings(BaseSettings):
     access_token_minutes: int = 480
     upload_dir: str = "uploads"
     max_id_bytes: int = 5 * 1024 * 1024  # 5 MB
+    tz_offset_minutes: int = 345  # Nepal is UTC+05:45; decides where "today" starts in the alerts-per-day chart
 
 
 settings = Settings()
