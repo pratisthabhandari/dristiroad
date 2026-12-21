@@ -36,6 +36,7 @@ BACKEND = Path(__file__).resolve().parents[1] / "backend"
 sys.path.insert(0, str(BACKEND))
 sys.path.insert(0, str(BACKEND / "app"))  # accident_rules.py lives here
 from accident_rules import CLS_NAME, Params, analyze, incidents  # noqa: E402
+from severity import FireSmokeDetector, assess  # noqa: E402
 from app.alert_docs import new_alert_doc  # noqa: E402
 
 SOURCE = "live-camera"
@@ -53,6 +54,7 @@ parser.add_argument("--threshold", type=float, default=0.35, help="alert thresho
 parser.add_argument("--sample-fps", type=float, default=5.0, help="frames per second sent to the detector")
 parser.add_argument("--window", type=float, default=30.0, help="seconds of tracks the rules look at")
 parser.add_argument("--check-every", type=float, default=1.0, help="seconds between rule checks")
+parser.add_argument("--fire-model", default=None, help="YOLO weights trained on fire/smoke (optional)")
 parser.add_argument("--camera", default="Live camera")
 parser.add_argument("--location", default="Live camera")
 parser.add_argument("--evidence-dir", default=str(BACKEND / "uploads" / "evidence"))
@@ -140,12 +142,13 @@ def main():
     model = YOLO(args.model)
     p = replace(Params(), window_s=Params().window_s)
     alerts = None if args.dry_run else collection()
+    fire_detector = FireSmokeDetector(args.fire_model) if args.fire_model else None
 
     rows = deque()      # (frame, t, track_id, cls, x1, y1, x2, y2) of the last --window seconds
     buf = deque()       # (t, frame_no, jpeg bytes, scale) of the last BUFFER_S seconds
     alerted = []        # first-contact times that already became alerts
     t0 = time.monotonic()
-    frame_no, last_sample, last_check, failures = -1, -1e9, 0.0, 0
+    frame_no, last_sample, last_check, last_status, failures = -1, -1e9, 0.0, 0.0, 0
     print(f"Watching {args.source} (threshold {args.threshold}). Press Ctrl+C to stop.")
 
     def check(now):
@@ -157,10 +160,12 @@ def main():
             w.writerows(rows)
             path = f.name
         try:
-            events = analyze(path, p)
+            handle(path, now)
         finally:
             Path(path).unlink(missing_ok=True)
 
+    def handle(path, now):
+        events = analyze(path, p)
         for e in incidents(events, args.threshold, p.merge_gap_s):
             if now - e.t_s < p.window_s + 0.5:
                 continue  # wait until there is footage after the contact to judge the motion
@@ -168,7 +173,14 @@ def main():
                 continue
             alerted.append(e.t_s)
             objects = [CLS_NAME.get(e.cls_a, "Object"), CLS_NAME.get(e.cls_b, "Object")]
-            print(f"ACCIDENT  t={e.t_s:.1f}s  score={e.score:.2f}  {objects[0]} + {objects[1]}")
+            fire = 0.0
+            if fire_detector is not None:
+                after = [x for x in buf if x[0] >= e.t_s]
+                picked = after[:: max(1, len(after) // 5)][:5]
+                fire = fire_detector.score([cv2.imdecode(np.frombuffer(x[2], np.uint8), cv2.IMREAD_COLOR) for x in picked])
+            sev = assess(path, e, p, fire)
+            print(f"ACCIDENT  t={e.t_s:.1f}s  score={e.score:.2f}  {objects[0]} + {objects[1]}  "
+                  f"severity {sev.score} ({sev.level}), {sev.crash_type}  {sev.factors}")
             if args.dry_run or not buf:
                 continue
 
@@ -184,6 +196,8 @@ def main():
                 objects=objects, snapshot=name, sample=False,
             )
             doc["source"], doc["source_video"] = SOURCE, str(args.source)
+            doc["severity"], doc["severity_level"] = sev.score, sev.level
+            doc["severity_factors"], doc["crash_type"] = sev.factors, sev.crash_type
             alerts.insert_one(doc)
             print("  alert saved. Press Refresh on the officer dashboard.")
 
@@ -230,9 +244,14 @@ def main():
                 last_check = t
                 check(t)
 
+            if t - last_status >= 10:
+                last_status = t
+                print(f"[{t:.0f}s] running, {len({r[2] for r in rows})} road users tracked in the last {args.window:.0f}s")
+
             if args.show:
                 cv2.imshow("DristiRoad live (q = quit)", shown)
                 if cv2.waitKey(1) & 0xFF == ord("q"):
+                    print("Quit.")
                     break
     except KeyboardInterrupt:
         print("Stopped.")

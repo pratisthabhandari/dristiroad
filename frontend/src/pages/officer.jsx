@@ -22,6 +22,22 @@ const ghostSm =
 const muted = "text-[#5f6368] dark:text-[#b9a9ab]";
 const cardBox = "rounded-2xl border border-red-100 bg-white dark:border-[#3a2326] dark:bg-[#1a1114]";
 
+const levelBadge = {
+  Low: "bg-slate-100 text-slate-700 dark:bg-slate-400/15 dark:text-slate-300",
+  Moderate: "bg-yellow-100 text-yellow-800 dark:bg-yellow-400/15 dark:text-yellow-300",
+  High: "bg-orange-100 text-orange-800 dark:bg-orange-400/15 dark:text-orange-300",
+  Critical: "bg-red-600 text-white dark:bg-red-500 dark:text-white",
+};
+const FACTOR_LABELS = {
+  impact: "Impact",
+  vulnerable: "Vulnerable road users",
+  overlap: "Box overlap",
+  multi: "Pile-up",
+  downed: "Rider or pedestrian down",
+  fire_smoke: "Fire or smoke",
+};
+const capitalise = (s) => (s ? s.charAt(0).toUpperCase() + s.slice(1) : s);
+
 const fmtDateTime = (iso) =>
   new Date(iso).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
 const fmtClock = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
@@ -100,6 +116,49 @@ function AlertVideo({ alert }) {
   );
 }
 
+// Severity is estimated by the detector; older alerts have none, so show nothing for them.
+function SeverityBadge({ alert }) {
+  if (alert.severity == null || !alert.severity_level) return null;
+  return (
+    <span
+      title="Estimated severity of the crash (0-100)"
+      className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ${levelBadge[alert.severity_level] ?? levelBadge.Low}`}
+    >
+      {alert.severity_level} · {alert.severity}
+    </span>
+  );
+}
+
+function SeverityBreakdown({ alert }) {
+  if (alert.severity == null || !alert.severity_level) return null;
+  const factors = Object.entries(alert.severity_factors ?? {}).filter(([k]) => FACTOR_LABELS[k]);
+  return (
+    <section className="mt-5 rounded-xl border border-red-100 p-4 dark:border-[#3a2326]" aria-label="Estimated severity">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h3 className="text-sm font-semibold">Estimated severity</h3>
+        <div className="flex items-center gap-2">
+          {alert.crash_type && <span className={`text-xs ${muted}`}>{capitalise(alert.crash_type)} crash</span>}
+          <SeverityBadge alert={alert} />
+        </div>
+      </div>
+      {factors.length > 0 && (
+        <ul className="mt-3 space-y-2">
+          {factors.map(([k, v]) => (
+            <li key={k} className="grid grid-cols-[150px_1fr_36px] items-center gap-3 text-xs sm:grid-cols-[190px_1fr_40px]">
+              <span className={muted}>{FACTOR_LABELS[k]}</span>
+              <div className="h-1.5 w-full overflow-hidden rounded-full bg-red-100 dark:bg-[#3a2326]" role="progressbar" aria-label={FACTOR_LABELS[k]} aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(v * 100)}>
+                <div className="h-full rounded-full bg-red-500 dark:bg-red-400" style={{ width: `${Math.round(v * 100)}%` }} />
+              </div>
+              <span className="text-right font-medium">{Math.round(v * 100)}%</span>
+            </li>
+          ))}
+        </ul>
+      )}
+      <p className={`mt-3 text-xs ${muted}`}>An automatic estimate from the video, not a measured outcome. Check it against the footage.</p>
+    </section>
+  );
+}
+
 function StatCard({ label, value, hint }) {
   return (
     <div className={`${cardBox} p-4`}>
@@ -144,6 +203,7 @@ export default function Officer() {
   const [selectedId, setSelectedId] = useState(null);
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
+  const [sort, setSort] = useState("newest");
 
   const load = useCallback(async (silent = false) => {
     if (!silent) setLoading(true);
@@ -161,7 +221,9 @@ export default function Officer() {
 
   useEffect(() => { load(); }, [load]);
 
-  const visible = alerts.filter((a) => tab === "all" || a.status === tab);
+  const filtered = alerts.filter((a) => tab === "all" || a.status === tab);
+  // The API returns the newest first; "severity" puts the most severe on top (alerts without a score go last).
+  const visible = sort === "severity" ? [...filtered].sort((x, y) => (y.severity ?? -1) - (x.severity ?? -1)) : filtered;
   const current = alerts.find((a) => a.id === selectedId);
   const perDay = stats?.per_day ?? [];
   const maxDay = Math.max(...perDay.map((d) => d.count), 1);
@@ -212,7 +274,19 @@ export default function Officer() {
             <h1 className="text-2xl font-bold tracking-tight">Accident alerts</h1>
             <p className={`mt-1 ${muted}`}>Review what the system detected, then confirm it or mark it as a false alarm.</p>
           </div>
-          <button onClick={() => load()} disabled={loading} className={ghostSm}>{loading ? "Refreshing..." : "Refresh"}</button>
+          <div className="flex items-center gap-2">
+            <label htmlFor="sort" className="sr-only">Sort alerts</label>
+            <select
+              id="sort"
+              value={sort}
+              onChange={(e) => setSort(e.target.value)}
+              className="rounded-lg border border-red-200 bg-white px-3 py-2 text-sm font-semibold text-red-600 focus:outline-none focus-visible:ring-4 focus-visible:ring-red-100 dark:border-[#3a2326] dark:bg-[#1a1114] dark:text-red-400 dark:focus-visible:ring-red-400/20"
+            >
+              <option value="newest">Newest first</option>
+              <option value="severity">Most severe first</option>
+            </select>
+            <button onClick={() => load()} disabled={loading} className={ghostSm}>{loading ? "Refreshing..." : "Refresh"}</button>
+          </div>
         </div>
 
         <div className="mb-6 grid grid-cols-2 gap-3 lg:grid-cols-4">
@@ -278,6 +352,7 @@ export default function Officer() {
                   <div className="flex flex-wrap items-center gap-2">
                     <h3 className="font-semibold">{a.location}</h3>
                     <span className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ${statusBadge[a.status]}`}>{statusLabel[a.status]}</span>
+                    <SeverityBadge alert={a} />
                   </div>
                   <p className={`mt-0.5 text-sm ${muted}`}>{a.camera_name} · {fmtDateTime(a.occurred_at)}</p>
                   <div className="mt-2 flex flex-wrap items-center gap-2">
@@ -325,6 +400,8 @@ export default function Officer() {
               </div>
             )}
           </dl>
+
+          <SeverityBreakdown alert={current} />
 
           <label htmlFor="note" className="mb-1.5 mt-5 block text-sm font-medium">Note (optional)</label>
           <textarea

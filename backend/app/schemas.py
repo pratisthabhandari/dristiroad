@@ -68,6 +68,11 @@ class AlertOut(BaseModel):
     reviewed_by: str | None
     reviewed_at: datetime | None
     created_at: datetime
+    # Estimated severity (older alerts have none, so every field is optional).
+    severity: int | None = None                       # 0-100
+    severity_level: str | None = None                 # Low / Moderate / High / Critical
+    severity_factors: dict[str, float] | None = None  # impact, vulnerable, overlap, multi, downed, fire_smoke (0..1)
+    crash_type: str | None = None                     # head-on / rear-end / angle / scrape
 
 
 class ReviewIn(BaseModel):
@@ -106,4 +111,8 @@ def alert_out(doc: dict) -> AlertOut:
         reviewed_by=str(doc["reviewed_by"]) if doc.get("reviewed_by") else None,
         reviewed_at=doc.get("reviewed_at"),
         created_at=doc["created_at"],
+        severity=doc.get("severity"),
+        severity_level=doc.get("severity_level"),
+        severity_factors=doc.get("severity_factors"),
+        crash_type=doc.get("crash_type"),
     )

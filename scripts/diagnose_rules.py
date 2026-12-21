@@ -1,90 +1,106 @@
 """
-Find out WHY the rules miss accidents: no detections? no contact between tracks? contact but no abrupt motion?
-Reads the same track CSVs as evaluate_rules.py. Uses only the chosen split (default val), never test.
+Show, video by video, WHERE the accident rules lose an accident: tracking, contact, or motion.
 
 Run from the repo root with the .venv active:
-    python scripts/diagnose_rules.py
-    python scripts/diagnose_rules.py --split train --show 25
+    $env:PYTHONPATH = "backend\\app"
+    python scripts/diagnose_rules.py --splits-csv "D:\\my_videos\\_processed\\splits.csv" --tracks-dir "D:\\my_videos\\_processed\\tracks" --split mytest
+    python scripts/diagnose_rules.py                                  # TAD val split (the defaults)
+    python scripts/diagnose_rules.py ... --iomin 0.06 --min-contact 1 # see what looser rules would catch
+
+Columns:
+    tracks     road users tracked in the video (fewer than 2 = nothing can collide)
+    gap        median seconds between tracked frames (large = too few frames for the speed checks)
+    max_ov     biggest box overlap (intersection / smaller box) between any two road users, any frame
+    contacts   contact events that passed --iomin and --min-contact
+    motion     of those, how many also show a sudden stop or swerve
+    best       best rule score in the video (the alert threshold is compared with this)
 """
 import argparse
 import csv
+from dataclasses import replace
 from pathlib import Path
 
 import numpy as np
 
-from accident_rules import MOTOR, Params, analyze, load_tracks
+from accident_rules import MOTOR, Params, _iomin, analyze, load_tracks
 
 parser = argparse.ArgumentParser()
 parser.add_argument("--splits-csv", default=r"D:\dristiroad-data\processed\splits.csv")
 parser.add_argument("--tracks-dir", default=r"D:\dristiroad-data\processed\tracks")
 parser.add_argument("--split", default="val")
-parser.add_argument("--show", type=int, default=15, help="how many accident videos to list individually")
+parser.add_argument("--label", default="accident", help="which videos to check: accident or normal")
+parser.add_argument("--threshold", type=float, default=0.35)
+parser.add_argument("--iomin", type=float)
+parser.add_argument("--decel-drop", type=float)
+parser.add_argument("--v-min", type=float)
+parser.add_argument("--min-contact", type=int)
 args = parser.parse_args()
 
-if args.split == "test":
-    raise SystemExit("Diagnose on val or train. The test set is kept for the final numbers only.")
 
-p = Params()
-TRACKS = Path(args.tracks_dir)
+def make_params():
+    over = {"contact_iomin": args.iomin, "decel_drop": args.decel_drop, "v_min": args.v_min,
+            "min_contact_samples": args.min_contact}
+    return replace(Params(), **{k: v for k, v in over.items() if v is not None})
 
-with open(args.splits_csv, newline="", encoding="utf-8") as f:
-    rows = [r for r in csv.DictReader(f) if r["split"] == args.split]
 
-info = []
-for r in rows:
-    path = TRACKS / Path(r["path"]).with_suffix(".csv")
-    if not path.exists():
-        continue
-    with open(path, newline="", encoding="utf-8") as f:
-        raw = list(csv.DictReader(f))
-    tracks = load_tracks(path, p)
-    vehicles = [t for t in tracks if t.cls in MOTOR]
-    events = analyze(path, p)
-    info.append({
-        "name": Path(r["path"]).name, "label": r["label"], "w": int(float(r["width"])), "h": int(float(r["height"])),
-        "rows": len(raw), "raw_tracks": len({x["track_id"] for x in raw}), "tracks": len(tracks), "vehicles": len(vehicles),
-        "med_len": float(np.median([len(t.t) for t in tracks])) if tracks else 0.0,
-        "contacts": len(events), "max_motion": max((e.motion for e in events), default=0.0),
-        "max_score": max((e.score for e in events), default=0.0),
-    })
+def max_overlap(tracks) -> float:
+    by_frame = {}
+    for ti, tr in enumerate(tracks):
+        for k, f in enumerate(tr.frames):
+            by_frame.setdefault(int(f), []).append((ti, k))
+    best = 0.0
+    for items in by_frame.values():
+        for x in range(len(items)):
+            for y in range(x + 1, len(items)):
+                (ti, ki), (tj, kj) = items[x], items[y]
+                if tracks[ti].cls not in MOTOR and tracks[tj].cls not in MOTOR:
+                    continue
+                best = max(best, _iomin(tracks[ti].box[ki], tracks[tj].box[kj]))
+    return best
 
-if not info:
-    raise SystemExit("No track files found for this split.")
 
-print(f"\nStage-by-stage on the {args.split} split (how far do videos get before the rules lose them?)\n")
-print(f"{'':<46}{'accident':>10}{'normal':>10}")
-stages = [
-    ("videos", lambda v: True),
-    ("any detection at all", lambda v: v["rows"] > 0),
-    ("at least 2 tracks kept (>= 4 samples each)", lambda v: v["tracks"] >= 2),
-    ("at least 2 vehicle tracks", lambda v: v["vehicles"] >= 2),
-    ("at least 1 contact (boxes overlap)", lambda v: v["contacts"] >= 1),
-    ("contact + abrupt motion (motion >= 0.3)", lambda v: v["max_motion"] >= 0.3),
-    ("score >= 0.5 (would alert)", lambda v: v["max_score"] >= 0.5),
-]
-for name, test in stages:
-    a = sum(test(v) for v in info if v["label"] == "accident")
-    n = sum(test(v) for v in info if v["label"] == "normal")
-    print(f"{name:<46}{a:>10}{n:>10}")
+def verdict(n_tracks, contacts, with_motion, best, max_ov, p) -> str:
+    if n_tracks < 2:
+        return "fewer than 2 tracks: detector or tracker finds nothing"
+    if contacts == 0:
+        if max_ov < p.contact_iomin:
+            return f"boxes never overlap enough (max {max_ov:.2f} < {p.contact_iomin})"
+        return "overlap too brief (shorter than min_contact_samples) or between non-motor users"
+    if with_motion == 0:
+        return "contact found, but no sudden stop or swerve around it"
+    if best < args.threshold:
+        return f"best score {best:.2f} is below the threshold {args.threshold}"
+    return "detected"
 
-for label in ("accident", "normal"):
-    sub = [v for v in info if v["label"] == label]
-    if sub:
-        print(f"\n{label}: median tracks/video {np.median([v['tracks'] for v in sub]):.0f}, "
-              f"median track length {np.median([v['med_len'] for v in sub]):.0f} samples, "
-              f"median contacts/video {np.median([v['contacts'] for v in sub]):.0f}")
 
-res = sorted({(v["w"], v["h"]) for v in info})
-print("\nResolutions in this split:", ", ".join(f"{w}x{h}" for w, h in res[:6]))
+def main():
+    p = make_params()
+    base = Path(args.tracks_dir)
+    with open(args.splits_csv, newline="", encoding="utf-8") as f:
+        rows = [r for r in csv.DictReader(f) if r["split"] == args.split and r["label"] == args.label]
 
-print(f"\nFirst {args.show} accident videos:")
-print(f"{'video':<28}{'res':>11}{'rows':>6}{'tracks':>7}{'veh':>5}{'medlen':>7}{'contacts':>9}{'motion':>8}{'score':>7}")
-for v in [x for x in info if x["label"] == "accident"][: args.show]:
-    print(f"{v['name']:<28}{str(v['w']) + 'x' + str(v['h']):>11}{v['rows']:>6}{v['tracks']:>7}{v['vehicles']:>5}"
-          f"{v['med_len']:>7.0f}{v['contacts']:>9}{v['max_motion']:>8.2f}{v['max_score']:>7.2f}")
+    print(f"Rule settings: {p}\n{len(rows)} '{args.label}' videos in split '{args.split}'\n")
+    print(f"{'video':<34}{'tracks':>7}{'gap':>7}{'max_ov':>8}{'contacts':>9}{'motion':>7}{'best':>6}  verdict")
+    tally = {}
+    for r in rows:
+        path = base / Path(r["path"]).with_suffix(".csv")
+        if not path.exists():
+            continue
+        tracks, events = load_tracks(path, p), analyze(path, p)
+        gaps = [g for t in tracks for g in np.diff(t.t)]
+        gap = float(np.median(gaps)) if gaps else 0.0
+        contacts, with_motion = len(events), sum(e.motion > 0 for e in events)
+        best = max((e.score for e in events), default=0.0)
+        mo = max_overlap(tracks) if len(tracks) >= 2 else 0.0
+        v = verdict(len(tracks), contacts, with_motion, best, mo, p)
+        print(f"{Path(r['path']).name[:33]:<34}{len(tracks):>7}{gap:>7.2f}{mo:>8.2f}{contacts:>9}{with_motion:>7}{best:>6.2f}  {v}")
+        key = v.split(" (")[0].split(",")[0]
+        tally[key] = tally.get(key, 0) + 1
 
-print("""
-How to read it:
-  - big drop at 'any detection' or 'at least 2 tracks'  -> the detector/tracker is the problem (small vehicles, low confidence)
-  - drop at 'contact'                                    -> accidents are not two overlapping tracked road users
-  - drop at 'abrupt motion'                              -> the speed / swerve rules are too strict or tracks too short""")
+    print("\nSummary of where videos are lost:")
+    for k, n in sorted(tally.items(), key=lambda kv: -kv[1]):
+        print(f"  {n:>3}  {k}")
+
+
+if __name__ == "__main__":
+    main()
