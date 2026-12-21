@@ -1,0 +1,11 @@
+fastapi
+uvicorn[standard]
+sqlalchemy
+pydantic-settings
+email-validator
+python-multipart
+bcrypt
+PyJWT
+# optional, only if you switch DATABASE_URL to MySQL or PostgreSQL:
+# pymysql
+# psycopg[binary]
