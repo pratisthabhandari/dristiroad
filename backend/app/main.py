@@ -6,7 +6,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from .config import settings
 from .database import client, db
-from .routers import admin, alerts, auth
+from .routers import admin, alerts, auth, uploads
 
 
 @asynccontextmanager
@@ -16,8 +16,11 @@ async def lifespan(app: FastAPI):
     await db.users.create_index("status")
     await db.alerts.create_index([("status", 1), ("occurred_at", -1)])
     await db.alerts.create_index([("occurred_at", -1)])
+    await db.alerts.create_index([("severity.score", -1), ("occurred_at", -1)])
     await db.alerts.create_index("video_id")
-    for folder in ("ids", "evidence"):
+    await db.video_jobs.create_index([("uploader_id", 1), ("created_at", -1)])
+    await db.live_sessions.create_index([("uploader_id", 1), ("started_at", -1)])
+    for folder in ("ids", "evidence", "videos"):
         (Path(settings.upload_dir) / folder).mkdir(parents=True, exist_ok=True)
     yield
     await client.close()
@@ -35,6 +38,8 @@ app.add_middleware(
 app.include_router(auth.router, prefix="/api/auth", tags=["auth"])
 app.include_router(admin.router, prefix="/api/admin", tags=["superadmin"])
 app.include_router(alerts.router, prefix="/api/alerts", tags=["alerts"])
+app.include_router(uploads.router, prefix="/api/uploads", tags=["uploads"])
+app.include_router(uploads.live_router, prefix="/api/live", tags=["live"])
 
 
 @app.get("/api/health")

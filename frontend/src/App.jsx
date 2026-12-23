@@ -4,8 +4,8 @@ import Landing from "./components/landing/landing";
 import Login from "./components/auth/login";
 import Register from "./components/auth/register";
 import SuperAdmin from "./pages/SuperAdmin";
-import ComingSoon from "./pages/ComingSoon";
 import Officer from "./pages/officer";
+import Uploader from "./pages/uploader";
 
 export default function App() {
   return (
@@ -17,7 +17,7 @@ export default function App() {
 
         <Route path="/superadmin" element={<ProtectedRoute role="superadmin"><SuperAdmin /></ProtectedRoute>} />
         <Route path="/officer" element={<ProtectedRoute role="officer"><Officer /></ProtectedRoute>} />
-        <Route path="/uploader" element={<ProtectedRoute role="uploader"><ComingSoon title="Upload dashboard" /></ProtectedRoute>} />
+        <Route path="/uploader" element={<ProtectedRoute role="uploader"><Uploader /></ProtectedRoute>} />
 
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>

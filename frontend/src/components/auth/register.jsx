@@ -25,6 +25,7 @@ const levels = [
 
 export default function Register() {
   const [form, setForm] = useState({ name: "", phone: "", email: "", password: "", confirm: "" });
+  const [role, setRole] = useState("officer");
   const [file, setFile] = useState(null);
   const [errors, setErrors] = useState({});
   const [serverError, setServerError] = useState("");
@@ -39,6 +40,7 @@ export default function Register() {
     if (!form.name.trim()) e.name = "Enter your full name.";
     if (!/^\+?[0-9]{7,15}$/.test(form.phone.replace(/\s/g, ""))) e.phone = "Enter a valid contact number.";
     if (!/^\S+@\S+\.\S+$/.test(form.email)) e.email = "Enter a valid email address.";
+    if (role !== "officer" && role !== "uploader") e.role = "Choose the role you are registering for.";
     if (!file) e.file = "Upload a valid ID as a PDF.";
     else if (!file.name.toLowerCase().endsWith(".pdf")) e.file = "The ID must be a PDF file.";
     else if (file.size > MAX_FILE) e.file = "The file is too large (max 5 MB).";
@@ -59,6 +61,7 @@ export default function Register() {
     body.append("phone", form.phone);
     body.append("email", form.email);
     body.append("password", form.password);
+    body.append("requested_role", role);
     body.append("id_document", file);
 
     setLoading(true);
@@ -118,6 +121,42 @@ export default function Register() {
 
         <Field label="Email" id="email" name="email" type="email" icon={MailIcon}
           autoComplete="email" placeholder="you@example.com" value={form.email} onChange={update} error={errors.email} />
+
+        <fieldset>
+          <legend className="mb-1.5 text-sm font-medium">I am registering as</legend>
+          <div className="grid grid-cols-2 gap-3">
+            {[
+              { key: "officer", title: "Officer", hint: "Reviews and confirms alerts" },
+              { key: "uploader", title: "Uploader", hint: "Sends videos and live cameras" },
+            ].map((r) => (
+              <label
+                key={r.key}
+                className={`flex cursor-pointer items-start gap-2.5 rounded-xl border px-3.5 py-3 text-sm transition ${
+                  role === r.key
+                    ? "border-red-400 bg-red-50 dark:border-red-400 dark:bg-[#201416]"
+                    : "border-red-100 hover:border-red-300 dark:border-[#3a2326] dark:hover:border-[#52323a]"
+                }`}
+              >
+                <input
+                  type="radio"
+                  name="requested_role"
+                  value={r.key}
+                  checked={role === r.key}
+                  onChange={() => setRole(r.key)}
+                  className="mt-0.5 h-4 w-4 accent-red-500"
+                />
+                <span>
+                  <span className="block font-semibold">{r.title}</span>
+                  <span className="mt-0.5 block text-xs text-[#5f6368] dark:text-[#b9a9ab]">{r.hint}</span>
+                </span>
+              </label>
+            ))}
+          </div>
+          {errors.role && <p role="alert" className="mt-1.5 text-sm text-red-600 dark:text-red-400">{errors.role}</p>}
+          <p className="mt-2 text-xs text-[#5f6368] dark:text-[#b9a9ab]">
+            The super admin checks your ID and approves this role. It can be changed on approval.
+          </p>
+        </fieldset>
 
         <div>
           <p className="mb-1.5 text-sm font-medium">Valid ID (PDF)</p>

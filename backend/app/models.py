@@ -28,6 +28,32 @@ alerts:   (one document per detected accident; created by the detection pipeline
   reviewed_at:  datetime | None
   created_at:   datetime
   sample:       bool                # True only for seeded demo data
+  source:       str | None          # who made it: "upload", "live-camera", "tad-test", ...
+}
+
+video_jobs:  (one document per video an uploader sends)
+{
+  _id, uploader_id, uploader_name,
+  filename:     str                 # the name the uploader sent
+  stored_name:  str                 # file name in uploads/videos/
+  camera_name, location,
+  size_bytes:   int,
+  status:       "queued" | "processing" | "done" | "failed",
+  progress:     int 0..100,
+  alert_count:  int | None          # how many accidents were found
+  duration_s:   float | None,
+  error:        str | None,
+  created_at, started_at, finished_at
+}
+
+live_sessions:  (one document per started live camera)
+{
+  _id, uploader_id, uploader_name,
+  source:       str                 # "0" for the webcam, or an rtsp:// address
+  camera_name, location,
+  status:       "running" | "stopped" | "failed",
+  error:        str | None,
+  started_at, stopped_at
 }
 """
 from datetime import datetime, timezone

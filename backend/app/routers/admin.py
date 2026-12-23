@@ -70,9 +70,12 @@ async def approve_user(
     admin: dict = Depends(require_roles("superadmin")),
 ):
     oid = await _get_reviewable(db, user_id)
+    user = await db.users.find_one({"_id": oid}, {"requested_role": 1})
+    # no role given: use the one the person asked for when registering, else officer
+    role = body.role or user.get("requested_role") or "officer"
     updated = await db.users.find_one_and_update(
         {"_id": oid},
-        {"$set": {"status": "approved", "role": body.role, "rejection_reason": None,
+        {"$set": {"status": "approved", "role": role, "rejection_reason": None,
                   "reviewed_at": utcnow(), "reviewed_by": admin["_id"]}},
         return_document=ReturnDocument.AFTER,
     )

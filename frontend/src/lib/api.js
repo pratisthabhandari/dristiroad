@@ -1,4 +1,4 @@
-const API_URL = import.meta.env.VITE_API_URL ?? "http://localhost:8000/api";
+export const API_URL = import.meta.env.VITE_API_URL ?? "http://localhost:8000/api";
 
 export const HOME_BY_ROLE = {
   superadmin: "/superadmin",
@@ -21,14 +21,15 @@ export function logout() {
   localStorage.removeItem("user");
 }
 
-async function request(path, { method = "GET", body, blob = false } = {}) {
+async function request(path, { method = "GET", body, form, blob = false } = {}) {
   const res = await fetch(`${API_URL}${path}`, {
     method,
     headers: {
+      // FormData sets its own Content-Type (with the boundary), so never set it here
       ...(body ? { "Content-Type": "application/json" } : {}),
       Authorization: `Bearer ${getToken()}`,
     },
-    body: body ? JSON.stringify(body) : undefined,
+    body: form ?? (body ? JSON.stringify(body) : undefined),
   });
 
   if (res.status === 401) {
@@ -47,5 +48,6 @@ async function request(path, { method = "GET", body, blob = false } = {}) {
 export const api = {
   get: (path) => request(path),
   post: (path, body) => request(path, { method: "POST", body }),
+  postForm: (path, form) => request(path, { method: "POST", form }),
   blob: (path) => request(path, { blob: true }),
 };

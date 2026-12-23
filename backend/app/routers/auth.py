@@ -1,6 +1,7 @@
 import re
 import uuid
 from pathlib import Path
+from typing import Literal
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile, status
 from pydantic import EmailStr
@@ -24,6 +25,7 @@ async def register(
     phone: str = Form(...),
     email: EmailStr = Form(...),
     password: str = Form(..., min_length=8),
+    requested_role: Literal["officer", "uploader"] = Form(...),  # the role the person asks for
     id_document: UploadFile = File(...),
     db=Depends(get_db),
 ):
@@ -59,6 +61,7 @@ async def register(
                 "password_hash": hash_password(password),
                 "id_document": filename,
                 "role": None,
+                "requested_role": requested_role,  # the super admin sees this when approving
                 "status": "pending",
                 "rejection_reason": None,
                 "created_at": utcnow(),

@@ -28,13 +28,16 @@ def _oid(alert_id: str) -> ObjectId:
 @router.get("", response_model=list[AlertOut])
 async def list_alerts(
     status: Literal["pending", "confirmed", "rejected"] | None = None,
+    sort: Literal["newest", "severity"] = "newest",
     limit: int = Query(50, ge=1, le=500),
     skip: int = Query(0, ge=0),
     db=Depends(get_db),
     _: dict = Depends(staff),
 ):
     query = {"status": status} if status else {}
-    docs = await db.alerts.find(query).sort("occurred_at", -1).skip(skip).limit(limit).to_list(length=limit)
+    # most severe first (alerts without a severity score come last), or simply newest first
+    order = [("severity.score", -1), ("occurred_at", -1)] if sort == "severity" else [("occurred_at", -1)]
+    docs = await db.alerts.find(query).sort(order).skip(skip).limit(limit).to_list(length=limit)
     return [alert_out(d) for d in docs]
 
 
@@ -59,11 +62,14 @@ async def stats(db=Depends(get_db), _: dict = Depends(staff)):
     ])
     per_day = {d["_id"]: d["n"] for d in await per_day_cur.to_list(length=None)}
 
+    urgent = await db.alerts.count_documents({"status": "pending", "severity.score": {"$gte": 50}})
+
     return StatsOut(
         total=sum(by_status.values()),
         pending=by_status.get("pending", 0),
         confirmed=by_status.get("confirmed", 0),
         rejected=by_status.get("rejected", 0),
+        urgent_pending=urgent,
         per_day=[DayCount(date=d.isoformat(), count=per_day.get(d.isoformat(), 0)) for d in days],
     )
 
@@ -89,17 +95,16 @@ async def get_snapshot(alert_id: str, db=Depends(get_db), _: dict = Depends(staf
     return FileResponse(path)  # content type is guessed from the file extension
 
 
-@router.get("/{alert_id}/video")
-async def get_video(alert_id: str, db=Depends(get_db), _: dict = Depends(staff)):
-    # The clip is stored next to the snapshot with the same name and an .mp4 extension.
-    doc = await db.alerts.find_one({"_id": _oid(alert_id)}, {"snapshot": 1})
-    if doc is None or not doc.get("snapshot"):
-        raise HTTPException(404, "No video for this alert.")
+@router.get("/{alert_id}/clip")
+async def get_clip(alert_id: str, db=Depends(get_db), _: dict = Depends(staff)):
+    doc = await db.alerts.find_one({"_id": _oid(alert_id)}, {"clip": 1})
+    if doc is None or not doc.get("clip"):
+        raise HTTPException(404, "No video clip for this alert.")
 
     base = (Path(settings.upload_dir) / "evidence").resolve()
-    path = (base / doc["snapshot"]).with_suffix(".mp4").resolve()
+    path = (base / doc["clip"]).resolve()
     if base not in path.parents or not path.is_file():
-        raise HTTPException(404, "No video for this alert.")
+        raise HTTPException(404, "No video clip for this alert.")
     return FileResponse(path, media_type="video/mp4")
 
 

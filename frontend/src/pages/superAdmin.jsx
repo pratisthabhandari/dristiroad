@@ -105,7 +105,7 @@ export default function SuperAdmin() {
   }
 
   async function approve(user) {
-    const role = roles[user.id] ?? "officer";
+    const role = roles[user.id] ?? user.requested_role ?? "officer";
     setBusyId(user.id);
     setError("");
     try {
@@ -227,7 +227,10 @@ export default function SuperAdmin() {
                         )}
                       </div>
                       <p className={`mt-1 break-all text-sm ${muted}`}>{u.email} · {u.phone}</p>
-                      <p className={`text-xs ${muted}`}>Requested {fmtDate(u.created_at)}</p>
+                      <p className={`text-xs ${muted}`}>
+                        Requested {fmtDate(u.created_at)}
+                        {u.requested_role && u.status !== "approved" && ` · asked for ${roleLabel[u.requested_role]}`}
+                      </p>
                       {u.status === "rejected" && u.rejection_reason && (
                         <p className="mt-2 text-sm">Reason: <span className={muted}>{u.rejection_reason}</span></p>
                       )}
@@ -242,7 +245,7 @@ export default function SuperAdmin() {
                           <>
                             <select
                               aria-label={`Role for ${u.name}`}
-                              value={roles[u.id] ?? "officer"}
+                              value={roles[u.id] ?? u.requested_role ?? "officer"}
                               onChange={(e) => setRoles({ ...roles, [u.id]: e.target.value })}
                               className="rounded-lg border border-red-200 bg-white px-2.5 py-2 text-sm dark:border-[#3a2326] dark:bg-[#201416]"
                             >

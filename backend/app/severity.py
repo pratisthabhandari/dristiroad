@@ -1,35 +1,18 @@
-"""
-Estimated severity of a detected accident, 0-100, built from things the tracks and the camera can show.
 
-    base = 0.30 * impact + 0.30 * vulnerable + 0.15 * overlap + 0.10 * multi + 0.15 * downed      (each factor 0..1)
-    severity = 1 - (1 - base) * (1 - 0.8 * fire_smoke)                                           (fire/smoke pushes it up)
-
-  impact      how hard the crash is: closing speed of the two road users just before contact, how much speed they
-              lose, and how abruptly motion changed. Head-on crashes count extra; a scrape (vehicles rubbing past
-              each other and carrying on, "drag") counts much less. Speeds are in box lengths per second.
-  vulnerable  who is involved: pedestrian 1.0, bicycle 0.9, motorcycle 0.8, bus/truck 0.3, car 0.25
-  overlap     how deep the bounding boxes overlap at the peak (intersection / smaller box)
-  multi       other road users touching the crash (a pile-up, a pedestrian nearby): 3 others = 1.0
-  downed      a pedestrian / cyclist / motorcyclist whose box turns from upright to flat after contact
-  fire_smoke  0..1 from a separate fire/smoke model (0 when no such model is given)
-
-The crash type (head-on, rear-end, angle, scrape) is reported next to the score.
-Levels: Low < 25, Moderate 25-49, High 50-74, Critical 75+.
-
-IMPORTANT: the weights are expert guesses, not learned. TAD has no severity labels, so this is an "estimated
-severity" for ordering alerts, and it cannot be called accurate until officers' ratings are compared with it.
-"""
 from dataclasses import dataclass
 
 import cv2
 import numpy as np
 
-from accident_rules import Event, Params, load_tracks
+from accident_rules import Event, Params, load_tracks, tracks_from_rows
+
+SEVERITY_VERSION = "v2-impact-first"
 
 VULNERABILITY = {0: 1.0, 1: 0.9, 3: 0.8, 5: 0.3, 7: 0.3, 2: 0.25}
 RIDERS = {0, 1, 3}  # person, bicycle, motorcycle
-WEIGHTS = {"impact": 0.30, "vulnerable": 0.30, "overlap": 0.15, "multi": 0.10, "downed": 0.15}
-FIRE_BOOST = 0.8
+# Heaviest weight first. The sum must stay 1.0.
+WEIGHTS = {"impact": 0.35, "vulnerable": 0.25, "fire_smoke": 0.15,
+           "overlap": 0.10, "downed": 0.10, "multi": 0.05}
 CLOSING_FOR_MAX = 3.0   # closing speed (box lengths/s) that gives the full closing score
 DV_FOR_MAX = 2.0        # speed lost (box lengths/s) that gives the full speed-loss score
 SCRAPE_CLOSING = 0.4    # below this closing speed, with both still moving afterwards, it is a scrape
@@ -48,6 +31,12 @@ class Severity:
 
 def level_for(score: float) -> str:
     return "Critical" if score >= 75 else "High" if score >= 50 else "Moderate" if score >= 25 else "Low"
+
+
+def to_dict(sev: Severity) -> dict:
+    """The shape stored in the alert document (and returned by the API)."""
+    return {"score": sev.score, "level": sev.level, "crash_type": sev.crash_type,
+            "factors": dict(sev.factors), "version": SEVERITY_VERSION}
 
 
 def _overlap(a, b) -> float:
@@ -72,12 +61,10 @@ def _median(tr, values, lo: float, hi: float) -> float:
 
 def _build(factors: dict, fire_smoke: float, crash_type: str = "unknown") -> Severity:
     factors = {k: float(np.clip(v, 0, 1)) for k, v in factors.items()}
-    base = sum(WEIGHTS[k] * factors[k] for k in WEIGHTS)
-    fire = float(np.clip(fire_smoke, 0, 1))
-    score = 100 * (1 - (1 - base) * (1 - FIRE_BOOST * fire))
-    return Severity(score=int(round(score)), level=level_for(score),
-                    factors={**{k: round(v, 2) for k, v in factors.items()}, "fire_smoke": round(fire, 2)},
-                    crash_type=crash_type)
+    factors["fire_smoke"] = float(np.clip(fire_smoke, 0, 1))
+    score = 100 * sum(WEIGHTS[k] * factors[k] for k in WEIGHTS)
+    ordered = {k: round(factors[k], 2) for k in WEIGHTS}  # stored in weight order, heaviest first
+    return Severity(score=int(round(score)), level=level_for(score), factors=ordered, crash_type=crash_type)
 
 
 def _motion_before(tr, t_c: float, window: float):
@@ -109,7 +96,15 @@ def _crash_geometry(a, b, t_c: float, window: float):
 
 def assess(csv_path, event: Event, p: Params = Params(), fire_smoke: float = 0.0) -> Severity:
     """Severity of one detected incident. csv_path is the track file the event came from."""
-    tracks = {t.id: t for t in load_tracks(csv_path, p)}
+    return assess_tracks({t.id: t for t in load_tracks(csv_path, p)}, event, p, fire_smoke)
+
+
+def assess_rows(rows, event: Event, p: Params = Params(), fire_smoke: float = 0.0) -> Severity:
+    """Same as assess(), for track rows that are still in memory (live camera)."""
+    return assess_tracks({t.id: t for t in tracks_from_rows(rows, p)}, event, p, fire_smoke)
+
+
+def assess_tracks(tracks: dict, event: Event, p: Params, fire_smoke: float = 0.0) -> Severity:
     a, b = tracks.get(event.track_a), tracks.get(event.track_b)
     vuln_of = lambda cls: VULNERABILITY.get(cls, 0.25)  # noqa: E731
     if a is None or b is None:  # tracks too short to analyse: use what the event itself carries
@@ -166,10 +161,7 @@ def assess(csv_path, event: Event, p: Params = Params(), fire_smoke: float = 0.0
 
 
 class FireSmokeDetector:
-    """
-    Fire / smoke needs its own model: the standard COCO YOLO weights have no fire or smoke class.
-    Give it a YOLO weights file trained on fire and smoke (class names containing "fire", "flame" or "smoke").
-    """
+ 
 
     def __init__(self, weights: str, conf: float = 0.25):
         from ultralytics import YOLO

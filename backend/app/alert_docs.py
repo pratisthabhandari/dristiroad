@@ -18,16 +18,11 @@ def new_alert_doc(
     snapshot: str | None = None,
     clip: str | None = None,
     video_id=None,
+    severity: dict | None = None,
     sample: bool = False,
-    severity: int | None = None,
-    severity_level: str | None = None,
-    severity_factors: dict | None = None,
-    crash_type: str | None = None,
 ) -> dict:
     if not 0.0 <= confidence <= 1.0:
         raise ValueError("confidence must be between 0 and 1")
-    if severity is not None and not 0 <= severity <= 100:
-        raise ValueError("severity must be between 0 and 100")
     if occurred_at.tzinfo is None:  # treat naive times as UTC
         occurred_at = occurred_at.replace(tzinfo=timezone.utc)
     return {
@@ -41,14 +36,11 @@ def new_alert_doc(
         "objects": list(objects),
         "snapshot": snapshot,
         "clip": clip,
-        "severity": severity,
-        "severity_level": severity_level,
-        "severity_factors": severity_factors,
-        "crash_type": crash_type,
         "status": "pending",
         "review_note": None,
         "reviewed_by": None,
         "reviewed_at": None,
+        "severity": severity,  # {"score", "level", "crash_type", "factors", "version"} or None
         "created_at": datetime.now(timezone.utc),
         "sample": sample,
     }

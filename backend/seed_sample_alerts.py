@@ -28,6 +28,24 @@ PLACES = [
 OBJECTS = [["Car", "Motorcycle"], ["Bus", "Car"], ["Truck", "Car"], ["Motorcycle", "Person"],
            ["Car", "Car"], ["Motorcycle", "Bicycle"], ["Truck"]]
 
+VULN = {"Person": 1.0, "Bicycle": 0.9, "Motorcycle": 0.8, "Bus": 0.3, "Truck": 0.3, "Car": 0.25}
+W = {"impact": 0.35, "vulnerable": 0.25, "fire_smoke": 0.15,
+     "overlap": 0.10, "downed": 0.10, "multi": 0.05}
+
+
+def fake_severity(objects):
+    """Made-up severity in the same shape the real pipeline stores (same weights as scripts/severity.py)."""
+    riders = any(o in ("Person", "Bicycle", "Motorcycle") for o in objects)
+    f = {"impact": random.uniform(0.1, 1.0), "vulnerable": max(VULN.get(o, 0.25) for o in objects),
+         "fire_smoke": random.choice([0.0, 0.0, 0.0, 0.6]),
+         "overlap": random.uniform(0.3, 1.0), "downed": random.choice([0, 0, 0.5, 1.0]) if riders else 0.0,
+         "multi": random.choice([0, 0, 0, 0.33, 0.67])}
+    score = round(100 * sum(W[k] * f[k] for k in W))
+    level = "Critical" if score >= 75 else "High" if score >= 50 else "Moderate" if score >= 25 else "Low"
+    return {"score": score, "level": level, "crash_type": random.choice(["head-on", "rear-end", "angle", "scrape"]),
+            "factors": {k: round(f[k], 2) for k in W}, "version": "sample"}
+
+
 client = MongoClient(settings.mongodb_url, serverSelectionTimeoutMS=5000)
 alerts = client[settings.mongodb_db].alerts
 
@@ -47,7 +65,7 @@ try:
         doc = new_alert_doc(
             camera_name=camera, location=location, occurred_at=occurred,
             video_time_s=random.uniform(3, 60), frame=None,
-            confidence=random.uniform(0.5, 0.98), objects=random.choice(OBJECTS), sample=True,
+            confidence=random.uniform(0.5, 0.98), objects=(objs := random.choice(OBJECTS)), severity=fake_severity(objs), sample=True,
         )
         status = random.choices(["pending", "confirmed", "rejected"], weights=[35, 45, 20])[0]
         if status != "pending":

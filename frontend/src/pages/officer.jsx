@@ -28,14 +28,16 @@ const levelBadge = {
   High: "bg-orange-100 text-orange-800 dark:bg-orange-400/15 dark:text-orange-300",
   Critical: "bg-red-600 text-white dark:bg-red-500 dark:text-white",
 };
+// Same order and weights as backend/app/severity.py: impact > person involved > fire > box overlap > the rest.
 const FACTOR_LABELS = {
-  impact: "Impact",
-  vulnerable: "Vulnerable road users",
-  overlap: "Box overlap",
-  multi: "Pile-up",
-  downed: "Rider or pedestrian down",
+  impact: "Impact of the crash",
+  vulnerable: "Pedestrian or rider involved",
   fire_smoke: "Fire or smoke",
+  overlap: "Box overlap",
+  downed: "Rider or pedestrian down",
+  multi: "Other road users in the crash",
 };
+const FACTOR_WEIGHTS = { impact: 35, vulnerable: 25, fire_smoke: 15, overlap: 10, downed: 10, multi: 5 };
 const capitalise = (s) => (s ? s.charAt(0).toUpperCase() + s.slice(1) : s);
 
 const fmtDateTime = (iso) =>
@@ -90,11 +92,12 @@ function AlertVideo({ alert }) {
   const [failed, setFailed] = useState(false);
 
   useEffect(() => {
+    if (!alert.has_clip) return undefined;
     let objectUrl;
     let cancelled = false;
     setUrl(null);
     setFailed(false);
-    api.blob(`/alerts/${alert.id}/video`)
+    api.blob(`/alerts/${alert.id}/clip`)
       .then((blob) => {
         if (cancelled) return;
         objectUrl = URL.createObjectURL(blob);
@@ -107,12 +110,21 @@ function AlertVideo({ alert }) {
       cancelled = true;
       if (objectUrl) URL.revokeObjectURL(objectUrl);
     };
-  }, [alert.id]);
+  }, [alert.id, alert.has_clip]);
 
-  if (failed) return <p className={`mt-3 text-sm ${muted}`}>No video available for this alert.</p>;
-  if (!url) return <p className={`mt-3 text-sm ${muted}`}>Loading video...</p>;
+  if (!alert.has_clip) return <p className={`mt-3 text-sm ${muted}`}>No video clip was saved for this alert.</p>;
+  if (failed) return <p className={`mt-3 text-sm ${muted}`}>The clip could not be loaded for this alert.</p>;
+  if (!url) return <p className={`mt-3 text-sm ${muted}`}>Loading clip...</p>;
   return (
-    <video src={url} controls muted playsInline aria-label="Video clip of the detected accident" className="mt-3 block aspect-video w-full rounded-xl bg-black" />
+    <video
+      src={url}
+      controls
+      muted
+      playsInline
+      preload="metadata"
+      aria-label="Video clip of the detected accident"
+      className="mt-3 block aspect-video w-full rounded-xl bg-black"
+    />
   );
 }
 
@@ -145,7 +157,10 @@ function SeverityBreakdown({ alert }) {
         <ul className="mt-3 space-y-2">
           {factors.map(([k, v]) => (
             <li key={k} className="grid grid-cols-[150px_1fr_36px] items-center gap-3 text-xs sm:grid-cols-[190px_1fr_40px]">
-              <span className={muted}>{FACTOR_LABELS[k]}</span>
+              <span className={muted}>
+                {FACTOR_LABELS[k]}{" "}
+                <span className="whitespace-nowrap">({FACTOR_WEIGHTS[k] ?? 0}% of score)</span>
+              </span>
               <div className="h-1.5 w-full overflow-hidden rounded-full bg-red-100 dark:bg-[#3a2326]" role="progressbar" aria-label={FACTOR_LABELS[k]} aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(v * 100)}>
                 <div className="h-full rounded-full bg-red-500 dark:bg-red-400" style={{ width: `${Math.round(v * 100)}%` }} />
               </div>
@@ -154,7 +169,11 @@ function SeverityBreakdown({ alert }) {
           ))}
         </ul>
       )}
-      <p className={`mt-3 text-xs ${muted}`}>An automatic estimate from the video, not a measured outcome. Check it against the footage.</p>
+      {/* <p className={`mt-3 text-xs ${muted}`}>
+        Impact counts most, then a pedestrian or rider involved, then fire or smoke, then how much the boxes overlap.
+        Each factor is scored 0-100% and the score is the weighted total. An automatic estimate from the video,
+        not a measured outcome. Check it against the clip.
+      </p> */}
     </section>
   );
 }
@@ -373,8 +392,8 @@ export default function Officer() {
 
       {current && (
         <Modal title={`Alert at ${current.location}`} onClose={() => setSelectedId(null)}>
-          <AlertImage alert={current} />
           <AlertVideo key={current.id} alert={current} />
+          <AlertImage alert={current} />
           <dl className="mt-4 grid grid-cols-2 gap-x-4 gap-y-3 text-sm">
             {[
               ["Location", current.location],

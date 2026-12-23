@@ -1,19 +1,4 @@
-"""
-Rule-based accident analysis on the tracks written by run_tracking.py (YOLO + ByteTrack).
 
-The idea, in plain words:  an accident = two road users make CONTACT (their boxes overlap)
-AND at least one of them shows an abrupt change in motion around that moment
-(it suddenly loses speed, or swerves).  Overlap alone is not enough, because a car passing
-behind another car also overlaps in the picture without any crash.
-
-    score = sqrt( overlap_term * motion_term )          both terms are 0..1
-
-Speeds are measured in "box lengths per second" so near and far vehicles are comparable.
-Every number that matters is a field of Params, so it can be tuned on the validation set.
-
-Known limits (say so in your report): crashes with a single vehicle (barrier, pole), accidents
-the detector never sees, and heavy occlusion are not handled by these rules.
-"""
 import csv
 from collections import Counter
 from dataclasses import dataclass, replace
@@ -31,10 +16,10 @@ class Params:
     min_track_samples: int = 4    # ignore tracks seen in fewer sampled frames
     contact_iomin: float = 0.12   # overlap (intersection / smaller box) that counts as contact
     min_contact_samples: int = 2  # contact must last this many sampled frames
-    v_min: float = 0.8            # a road user must have been moving at least this fast (box lengths/s)
+    v_min: float = 0.15           # a road user must have been moving at least this fast (box lengths/s)
     decel_drop: float = 0.7       # fraction of speed lost that gives the maximum "sudden stop" score
     turn_deg: float = 60.0        # heading change that gives the maximum "swerve" score
-    window_s: float = 1.0         # how long before / after contact the motion is compared
+    window_s: float = 1.5         # how long before / after contact the motion is compared
     merge_gap_s: float = 3.0      # events closer than this belong to one incident
 
 
@@ -73,10 +58,16 @@ def _smooth(a):
 
 
 def load_tracks(csv_path, p: Params):
-    rows = {}
+    """Tracks from a CSV file written by run_tracking.py."""
     with open(csv_path, newline="", encoding="utf-8") as f:
-        for r in csv.DictReader(f):
-            rows.setdefault(int(r["track_id"]), []).append(r)
+        return tracks_from_rows(csv.DictReader(f), p)
+
+
+def tracks_from_rows(all_rows, p: Params):
+    """Tracks from rows (dicts) with frame, t_s, track_id, cls, x1, y1, x2, y2."""
+    rows = {}
+    for r in all_rows:
+        rows.setdefault(int(r["track_id"]), []).append(r)
 
     tracks = []
     for tid, rs in rows.items():
@@ -140,7 +131,15 @@ def motion_change(tr: Track, t0: float, p: Params) -> float:
 
 def analyze(csv_path, p: Params = Params()) -> list[Event]:
     """All contact events in one video with their scores (not yet filtered by a threshold)."""
-    tracks = load_tracks(csv_path, p)
+    return analyze_tracks(load_tracks(csv_path, p), p)
+
+
+def analyze_rows(rows, p: Params = Params()) -> list[Event]:
+    """Same as analyze(), for track rows held in memory (live detection)."""
+    return analyze_tracks(tracks_from_rows(rows, p), p)
+
+
+def analyze_tracks(tracks, p: Params) -> list[Event]:
     if len(tracks) < 2:
         return []
 
